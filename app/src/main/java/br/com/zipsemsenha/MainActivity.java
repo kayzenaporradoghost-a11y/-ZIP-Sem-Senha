@@ -120,14 +120,14 @@ public class MainActivity extends Activity {
             i.addCategory(Intent.CATEGORY_OPENABLE);
             startActivityForResult(i, PICK_KNOWN);
         });
-        knownLabel = text("Opcional: selecione um arquivo original que também esteja dentro do ZIP", 12, Color.LTGRAY);
+        knownLabel = text("Opcional: referência exata; mais simples se a entrada ZIP usar Store (sem compressão)", 12, Color.LTGRAY);
         root.addView(knownLabel);
         TextView entryLabel = text("Nome exato da entrada dentro do ZIP", 14, Color.LTGRAY);
         entryLabel.setPadding(0, 12, 0, 4);
         root.addView(entryLabel);
         entryName = new EditText(this);
         entryName.setSingleLine(true);
-        entryName.setHint("Ex.: documentos/arquivo.pdf");
+        entryName.setHint("Ex.: documentos/arquivo.pdf (vazio = primeira entrada criptografada)");
         entryName.setTextColor(Color.WHITE);
         entryName.setHintTextColor(Color.GRAY);
         root.addView(entryName);
@@ -150,7 +150,7 @@ public class MainActivity extends Activity {
         status = text("Pronto. Se o ZIP estiver protegido, forneça senhas candidatas ou uma lista .txt.", 14, Color.rgb(160, 220, 170));
         status.setPadding(0, 20, 0, 0);
         root.addView(status);
-        TextView note = text("O aplicativo testa as senhas fornecidas e só salva o ZIP depois de conseguir extrair e validar os arquivos. Não existe garantia universal contra qualquer criptografia.", 12, Color.LTGRAY);
+        TextView note = text("BKCrack: funciona apenas com ZipCrypto e exige pelo menos 12 bytes exatos de conteúdo conhecido (8 consecutivos); é mais simples quando a entrada usa Store, sem compressão. Em Deflate, a referência precisa corresponder aos bytes comprimidos. AES não é suportado por esse ataque. A recuperação por senha continua disponível.", 12, Color.LTGRAY);
         note.setPadding(0, 18, 0, 0);
         root.addView(note);
         setContentView(scroll);
@@ -203,8 +203,16 @@ public class MainActivity extends Activity {
                 copyUri(sourceUri, source);
 
                 // BKCrack known-plaintext recovery for traditional PKWARE/ZipCrypto entries.
-                if (plainUri != null && !zipEntryName.isEmpty()) {
-                    show("Executando ataque de texto conhecido para ZipCrypto...");
+                String targetEntry = zipEntryName;
+                if (plainUri != null && targetEntry.isEmpty()) {
+                    try {
+                        for (net.lingala.zip4j.model.FileHeader header : new ZipFile(source).getFileHeaders()) {
+                            if (header.isEncrypted()) { targetEntry = header.getFileName(); break; }
+                        }
+                    } catch (Exception ignored) { }
+                }
+                if (plainUri != null && !targetEntry.isEmpty()) {
+                    show("Executando ataque de texto conhecido para ZipCrypto: " + targetEntry);
                     File plainFile = new File(work, "known-plaintext.bin");
                     File decryptedZip = new File(work, "decrypted-without-password.zip");
                     copyUri(plainUri, plainFile);
@@ -220,7 +228,7 @@ public class MainActivity extends Activity {
                     }
                     Process attack = new ProcessBuilder(
                             engine.getAbsolutePath(), "-C", source.getAbsolutePath(),
-                            "-c", zipEntryName, "-p", plainFile.getAbsolutePath(),
+                            "-c", targetEntry, "-p", plainFile.getAbsolutePath(),
                             "-D", decryptedZip.getAbsolutePath()
                     ).redirectErrorStream(true).start();
                     StringBuilder attackLog = new StringBuilder();
