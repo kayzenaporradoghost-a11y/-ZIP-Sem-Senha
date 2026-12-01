@@ -1,44 +1,51 @@
 package br.com.zipsemsenha;
 
 import android.app.Activity;
-import android.app.ProgressDialog;
 import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
-import android.view.Gravity;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputType;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
-import android.graphics.Typeface;
-import android.graphics.Color;
-import android.os.Handler;
-import android.os.Looper;
 
 import net.lingala.zip4j.ZipFile;
 import net.lingala.zip4j.model.ZipParameters;
 import net.lingala.zip4j.model.enums.CompressionMethod;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
 
 public class MainActivity extends Activity {
-    private static final int PICK_ZIP = 10, SAVE_ZIP = 11;
-    private Uri inputUri;
-    private EditText password;
-    private TextView status, selected;
+    private static final int PICK_ZIP = 10, PICK_WORDLIST = 12, SAVE_ZIP = 11;
+    private Uri inputUri, wordlistUri;
+    private EditText password, candidates;
+    private TextView status, selected, wordlistLabel;
     private Button process;
     private final Handler main = new Handler(Looper.getMainLooper());
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        ScrollView scroll = new ScrollView(this);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(28, 38, 28, 28);
+        root.setPadding(28, 34, 28, 28);
         root.setBackgroundColor(Color.rgb(18, 20, 25));
+        scroll.addView(root);
 
         TextView title = new TextView(this);
         title.setText("ZIP-Sem-Senha");
@@ -48,43 +55,63 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Crie uma cópia desprotegida de um ZIP que você consegue abrir.");
+        subtitle.setText("Recuperação de acesso e criação de uma cópia sem criptografia.");
         subtitle.setTextColor(Color.LTGRAY);
-        subtitle.setTextSize(15);
-        subtitle.setPadding(0, 12, 0, 24);
+        subtitle.setTextSize(14);
+        subtitle.setPadding(0, 10, 0, 22);
         root.addView(subtitle);
 
         Button choose = new Button(this);
-        choose.setText("Selecionar arquivo ZIP");
+        choose.setText("1. SELECIONAR ZIP");
         root.addView(choose);
         choose.setOnClickListener(v -> {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            i.setType("application/zip");
+            i.setType("*/*");
             i.addCategory(Intent.CATEGORY_OPENABLE);
             startActivityForResult(i, PICK_ZIP);
         });
 
-        selected = new TextView(this);
-        selected.setText("Nenhum arquivo selecionado");
-        selected.setTextColor(Color.WHITE);
-        selected.setPadding(0, 14, 0, 18);
+        selected = text("Nenhum ZIP selecionado", 14, Color.WHITE);
+        selected.setPadding(0, 12, 0, 18);
         root.addView(selected);
 
-        TextView label = new TextView(this);
-        label.setText("Senha do ZIP (deixe vazio se não tiver)");
-        label.setTextColor(Color.LTGRAY);
-        root.addView(label);
-
+        TextView passLabel = text("Senha conhecida (opcional)", 14, Color.LTGRAY);
+        root.addView(passLabel);
         password = new EditText(this);
         password.setSingleLine(true);
-        password.setHint("Digite a senha que você conhece");
-        password.setHintTextColor(Color.GRAY);
+        password.setHint("Se souber, digite aqui");
         password.setTextColor(Color.WHITE);
-        password.setInputType(0x00000081);
+        password.setHintTextColor(Color.GRAY);
+        password.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         root.addView(password);
 
+        TextView candidatesLabel = text("Senhas candidatas (uma por linha)", 14, Color.LTGRAY);
+        candidatesLabel.setPadding(0, 16, 0, 4);
+        root.addView(candidatesLabel);
+        candidates = new EditText(this);
+        candidates.setMinLines(4);
+        candidates.setMaxLines(8);
+        candidates.setGravity(48);
+        candidates.setHint("Cole aqui possíveis senhas, uma em cada linha");
+        candidates.setTextColor(Color.WHITE);
+        candidates.setHintTextColor(Color.GRAY);
+        candidates.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        root.addView(candidates);
+
+        Button chooseList = new Button(this);
+        chooseList.setText("OU IMPORTAR LISTA .TXT");
+        root.addView(chooseList);
+        chooseList.setOnClickListener(v -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.setType("text/plain");
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            startActivityForResult(i, PICK_WORDLIST);
+        });
+        wordlistLabel = text("Nenhuma lista externa selecionada", 12, Color.LTGRAY);
+        root.addView(wordlistLabel);
+
         process = new Button(this);
-        process.setText("Criar ZIP sem proteção");
+        process.setText("2. RECUPERAR E CRIAR ZIP LIMPO");
         process.setEnabled(false);
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, -2);
         bp.topMargin = 22;
@@ -94,25 +121,37 @@ public class MainActivity extends Activity {
             Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
             i.setType("application/zip");
             i.addCategory(Intent.CATEGORY_OPENABLE);
-            i.putExtra(Intent.EXTRA_TITLE, "arquivo-sem-senha.zip");
+            i.putExtra(Intent.EXTRA_TITLE, "arquivo-recuperado-sem-senha.zip");
             startActivityForResult(i, SAVE_ZIP);
         });
 
-        status = new TextView(this);
-        status.setTextColor(Color.rgb(160, 220, 170));
-        status.setTextSize(14);
-        status.setPadding(0, 22, 0, 0);
+        status = text("Pronto. Se o ZIP estiver protegido, forneça senhas candidatas ou uma lista .txt.", 14, Color.rgb(160, 220, 170));
+        status.setPadding(0, 20, 0, 0);
         root.addView(status);
-        setContentView(root);
+        TextView note = text("O aplicativo testa as senhas fornecidas e só salva o ZIP depois de conseguir extrair e validar os arquivos. Não existe garantia universal contra qualquer criptografia.", 12, Color.LTGRAY);
+        note.setPadding(0, 18, 0, 0);
+        root.addView(note);
+        setContentView(scroll);
+    }
+
+    private TextView text(String value, int size, int color) {
+        TextView t = new TextView(this);
+        t.setText(value);
+        t.setTextSize(size);
+        t.setTextColor(color);
+        return t;
     }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (resultCode != RESULT_OK || data == null) return;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
         if (requestCode == PICK_ZIP) {
             inputUri = data.getData();
-            selected.setText(inputUri == null ? "Arquivo inválido" : inputUri.getLastPathSegment());
-            process.setEnabled(inputUri != null);
+            selected.setText("ZIP selecionado: " + inputUri.getLastPathSegment());
+            process.setEnabled(true);
+        } else if (requestCode == PICK_WORDLIST) {
+            wordlistUri = data.getData();
+            wordlistLabel.setText("Lista importada: " + wordlistUri.getLastPathSegment());
         } else if (requestCode == SAVE_ZIP) {
             Uri outputUri = data.getData();
             if (outputUri != null) convert(outputUri);
@@ -121,57 +160,112 @@ public class MainActivity extends Activity {
 
     private void convert(Uri outputUri) {
         process.setEnabled(false);
-        status.setText("Processando arquivo...");
-        final String pass = password.getText().toString();
+        status.setText("Preparando recuperação...");
+        final Uri sourceUri = inputUri;
+        final Uri listUri = wordlistUri;
+        final String known = password.getText().toString();
+        final String pasted = candidates.getText().toString();
         new Thread(() -> {
-            File work = new File(getCacheDir(), "zip-work");
+            File work = new File(getCacheDir(), "zip-recovery-work");
             deleteRecursively(work);
             work.mkdirs();
             File source = new File(work, "source.zip");
             File unpacked = new File(work, "contents");
             File result = new File(work, "result.zip");
             try {
-                try (InputStream in = getContentResolver().openInputStream(inputUri);
-                     OutputStream out = new FileOutputStream(source)) {
-                    if (in == null) throw new Exception("Não foi possível abrir o ZIP.");
-                    byte[] buffer = new byte[8192]; int n;
-                    while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+                copyUri(sourceUri, source);
+                LinkedHashSet<String> attempts = new LinkedHashSet<>();
+                if (!known.isEmpty()) attempts.add(known);
+                for (String line : pasted.split("\\r?\\n")) {
+                    String candidate = line.trim();
+                    if (!candidate.isEmpty()) attempts.add(candidate);
+                }
+                if (listUri != null) {
+                    try (InputStream in = getContentResolver().openInputStream(listUri)) {
+                        if (in == null) throw new Exception("Não foi possível ler a lista .txt.");
+                        byte[] bytes = readAll(in);
+                        String content = new String(bytes, StandardCharsets.UTF_8);
+                        for (String line : content.split("\\r?\\n")) {
+                            String candidate = line.trim();
+                            if (!candidate.isEmpty()) attempts.add(candidate);
+                        }
+                    }
+                }
+                if (attempts.isEmpty()) attempts.add("");
+                int index = 0;
+                String lastError = "Senha não encontrada na lista fornecida.";
+                boolean extracted = false;
+                for (String candidate : attempts) {
+                    index++;
+                    deleteRecursively(unpacked);
+                    unpacked.mkdirs();
+                    final int current = index, total = attempts.size();
+                    show("Testando candidato " + current + " de " + total + "...");
+                    try {
+                        ZipFile zip = candidate.isEmpty()
+                                ? new ZipFile(source)
+                                : new ZipFile(source, candidate.toCharArray());
+                        zip.extractAll(unpacked.getAbsolutePath());
+                        extracted = true;
+                        break;
+                    } catch (Exception e) {
+                        lastError = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                    }
+                }
+                if (!extracted) {
+                    throw new Exception("Não foi possível recuperar com as senhas fornecidas (" +
+                            attempts.size() + " tentativas). Último erro: " + lastError);
                 }
 
-                ZipFile zip = pass.isEmpty() ? new ZipFile(source) : new ZipFile(source, pass.toCharArray());
-                zip.extractAll(unpacked.getAbsolutePath());
-
+                ZipFile clean = new ZipFile(result);
                 ZipParameters params = new ZipParameters();
                 params.setCompressionMethod(CompressionMethod.DEFLATE);
-                ZipFile clean = new ZipFile(result);
-                clean.addFolder(unpacked, params);
-
-                try (InputStream in = new java.io.FileInputStream(result);
-                     OutputStream out = getContentResolver().openOutputStream(outputUri, "w")) {
-                    if (out == null) throw new Exception("Não foi possível salvar o arquivo.");
-                    byte[] buffer = new byte[8192]; int n;
-                    while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+                File[] entries = unpacked.listFiles();
+                if (entries == null || entries.length == 0) throw new Exception("O ZIP não contém arquivos extraídos.");
+                for (File entry : entries) {
+                    if (entry.isDirectory()) clean.addFolder(entry, params);
+                    else clean.addFile(entry, params);
                 }
-                show("Concluído! O novo ZIP foi salvo sem senha.");
+                if (!result.isFile() || result.length() == 0) throw new Exception("O ZIP de saída ficou vazio.");
+                try (InputStream in = new FileInputStream(result);
+                     OutputStream out = getContentResolver().openOutputStream(outputUri, "w")) {
+                    if (out == null) throw new Exception("Não foi possível salvar o arquivo de saída.");
+                    byte[] buffer = new byte[16384]; int n;
+                    while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+                    out.flush();
+                }
+                show("RECUPERAÇÃO CONCLUÍDA. ZIP sem criptografia salvo. Tentativas: " + index + ".");
             } catch (Exception e) {
                 String message = e.getMessage();
                 if (message == null || message.trim().isEmpty()) message = e.getClass().getSimpleName();
-                if (message.toLowerCase().contains("wrong password") ||
-                    message.toLowerCase().contains("password") ||
-                    message.toLowerCase().contains("encrypted")) {
-                    message = "Não foi possível abrir. Confira a senha informada. Este app não descobre nem quebra senhas desconhecidas.";
-                } else {
-                    message = "Falha ao processar: " + message;
-                }
-                show(message);
+                show("Não recuperado: " + message);
             } finally {
                 deleteRecursively(work);
             }
         }).start();
     }
 
+    private void copyUri(Uri uri, File target) throws Exception {
+        try (InputStream in = getContentResolver().openInputStream(uri);
+             OutputStream out = new FileOutputStream(target)) {
+            if (in == null) throw new Exception("Não foi possível abrir o ZIP selecionado.");
+            byte[] buffer = new byte[16384]; int n;
+            while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+        }
+    }
+
+    private byte[] readAll(InputStream in) throws Exception {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        byte[] buffer = new byte[8192]; int n;
+        while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+        return out.toByteArray();
+    }
+
     private void show(String message) {
-        main.post(() -> { status.setText(message); process.setEnabled(inputUri != null); });
+        main.post(() -> {
+            status.setText(message);
+            process.setEnabled(inputUri != null);
+        });
     }
 
     private void deleteRecursively(File f) {
