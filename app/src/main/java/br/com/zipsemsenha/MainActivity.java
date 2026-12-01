@@ -31,10 +31,11 @@ import java.util.LinkedHashSet;
 import java.util.List;
 
 public class MainActivity extends Activity {
-    private static final int PICK_ZIP = 10, PICK_WORDLIST = 12, SAVE_ZIP = 11;
-    private Uri inputUri, wordlistUri;
+    private static final int PICK_ZIP = 10, PICK_WORDLIST = 12, SAVE_ZIP = 11, PICK_KNOWN = 13;
+    private Uri inputUri, wordlistUri, knownPlainUri;
     private EditText password, candidates;
-    private TextView status, selected, wordlistLabel;
+    private TextView status, selected, wordlistLabel, knownLabel;
+    private EditText entryName;
     private Button process;
     private final Handler main = new Handler(Looper.getMainLooper());
 
@@ -110,6 +111,27 @@ public class MainActivity extends Activity {
         wordlistLabel = text("Nenhuma lista externa selecionada", 12, Color.LTGRAY);
         root.addView(wordlistLabel);
 
+        Button chooseKnown = new Button(this);
+        chooseKnown.setText("IMPORTAR ARQUIVO COM CONTEÚDO CONHECIDO");
+        root.addView(chooseKnown);
+        chooseKnown.setOnClickListener(v -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.setType("*/*");
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            startActivityForResult(i, PICK_KNOWN);
+        });
+        knownLabel = text("Opcional: selecione um arquivo original que também esteja dentro do ZIP", 12, Color.LTGRAY);
+        root.addView(knownLabel);
+        TextView entryLabel = text("Nome exato da entrada dentro do ZIP", 14, Color.LTGRAY);
+        entryLabel.setPadding(0, 12, 0, 4);
+        root.addView(entryLabel);
+        entryName = new EditText(this);
+        entryName.setSingleLine(true);
+        entryName.setHint("Ex.: documentos/arquivo.pdf");
+        entryName.setTextColor(Color.WHITE);
+        entryName.setHintTextColor(Color.GRAY);
+        root.addView(entryName);
+
         process = new Button(this);
         process.setText("2. RECUPERAR E CRIAR ZIP LIMPO");
         process.setEnabled(false);
@@ -152,6 +174,9 @@ public class MainActivity extends Activity {
         } else if (requestCode == PICK_WORDLIST) {
             wordlistUri = data.getData();
             wordlistLabel.setText("Lista importada: " + wordlistUri.getLastPathSegment());
+        } else if (requestCode == PICK_KNOWN) {
+            knownPlainUri = data.getData();
+            knownLabel.setText("Arquivo de referência selecionado: " + knownPlainUri.getLastPathSegment());
         } else if (requestCode == SAVE_ZIP) {
             Uri outputUri = data.getData();
             if (outputUri != null) convert(outputUri);
@@ -163,6 +188,8 @@ public class MainActivity extends Activity {
         status.setText("Preparando recuperação...");
         final Uri sourceUri = inputUri;
         final Uri listUri = wordlistUri;
+        final Uri plainUri = knownPlainUri;
+        final String zipEntryName = entryName.getText().toString().trim();
         final String known = password.getText().toString();
         final String pasted = candidates.getText().toString();
         new Thread(() -> {
@@ -174,6 +201,53 @@ public class MainActivity extends Activity {
             File result = new File(work, "result.zip");
             try {
                 copyUri(sourceUri, source);
+
+                // BKCrack known-plaintext recovery for traditional PKWARE/ZipCrypto entries.
+                if (plainUri != null && !zipEntryName.isEmpty()) {
+                    show("Executando ataque de texto conhecido para ZipCrypto...");
+                    File plainFile = new File(work, "known-plaintext.bin");
+                    File decryptedZip = new File(work, "decrypted-without-password.zip");
+                    copyUri(plainUri, plainFile);
+                    File engine = new File(getCacheDir(), "bkcrack-engine");
+                    try (InputStream asset = getAssets().open("bkcrack");
+                         OutputStream out = new FileOutputStream(engine)) {
+                        byte[] b = new byte[16384]; int n;
+                        while ((n = asset.read(b)) != -1) out.write(b, 0, n);
+                    }
+                    if (!engine.setExecutable(true, true)) {
+                        try { Runtime.getRuntime().exec(new String[]{"chmod", "700", engine.getAbsolutePath()}).waitFor(); }
+                        catch (Exception ignored) { }
+                    }
+                    Process attack = new ProcessBuilder(
+                            engine.getAbsolutePath(), "-C", source.getAbsolutePath(),
+                            "-c", zipEntryName, "-p", plainFile.getAbsolutePath(),
+                            "-D", decryptedZip.getAbsolutePath()
+                    ).redirectErrorStream(true).start();
+                    StringBuilder attackLog = new StringBuilder();
+                    try (InputStream log = attack.getInputStream()) {
+                        byte[] b = new byte[4096]; int n;
+                        while ((n = log.read(b)) != -1) {
+                            if (attackLog.length() < 12000) attackLog.append(new String(b, 0, n, StandardCharsets.UTF_8));
+                        }
+                    }
+                    int exit = attack.waitFor();
+                    if (exit == 0 && decryptedZip.isFile() && decryptedZip.length() > 0) {
+                        ZipFile check = new ZipFile(decryptedZip);
+                        if (!check.isValidZipFile()) throw new Exception("BKCrack gerou um ZIP inválido.");
+                        check.extractAll(unpacked.getAbsolutePath());
+                        try (InputStream in = new FileInputStream(decryptedZip);
+                             OutputStream out = getContentResolver().openOutputStream(outputUri, "w")) {
+                            if (out == null) throw new Exception("Não foi possível salvar o ZIP recuperado.");
+                            byte[] b = new byte[16384]; int n;
+                            while ((n = in.read(b)) != -1) out.write(b, 0, n);
+                            out.flush();
+                        }
+                        show("RECUPERAÇÃO BKCRACK CONCLUÍDA: ZIP sem senha salvo. Método: ZipCrypto com texto conhecido.");
+                        return;
+                    }
+                    show("BKCrack não encontrou as chaves para essa referência. Tentando as senhas fornecidas...");
+                }
+
                 LinkedHashSet<String> attempts = new LinkedHashSet<>();
                 if (!known.isEmpty()) attempts.add(known);
                 for (String line : pasted.split("\\r?\\n")) {
