@@ -23,6 +23,18 @@ jobs:
           "$SDKMANAGER" --install "ndk;27.2.12479018" "cmake;3.31.0"
       - name: Build release APK
         run: gradle --no-daemon assembleDebug
+      - name: Verify BKCrack engine and license are packaged
+        run: |
+          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep 'assets/bkcrack        uses: actions/upload-artifact@v4
+        with:
+          name: ZIP-Sem-Senha-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+
+          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep 'assets/THIRD_PARTY_LICENSES.txt        uses: actions/upload-artifact@v4
+        with:
+          name: ZIP-Sem-Senha-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
