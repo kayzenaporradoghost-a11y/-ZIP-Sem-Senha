@@ -226,7 +226,11 @@ public class MainActivity extends Activity {
                         if (choices == null || choices.length() == 0) continue;
                         JSONObject delta = choices.getJSONObject(0).optJSONObject("delta");
                         if (delta == null) continue;
-                        String piece = delta.optString("content", "");
+                        // Ignore JSON null values: JSONObject.optString() can turn them into the literal "null".
+                        Object contentValue = delta.opt("content");
+                        if (contentValue == null || contentValue == JSONObject.NULL) continue;
+                        String piece = String.valueOf(contentValue);
+                        if (piece.isEmpty() || "null".equalsIgnoreCase(piece)) continue;
                         if (!piece.isEmpty()) {
                             full.append(piece);
                             String current = full.toString();
