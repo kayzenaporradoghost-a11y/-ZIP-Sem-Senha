@@ -3,7 +3,9 @@
     <application
         android:allowBackup="false"
         android:label="Venice AI"
-        android:theme="@android:style/Theme.Material.NoActionBar"
+        android:icon="@drawable/nexo_logo"
+        android:roundIcon="@drawable/nexo_logo"
+        android:theme="@style/AppTheme"
         android:usesCleartextTraffic="true"
         android:supportsRtl="true">
         <activity
