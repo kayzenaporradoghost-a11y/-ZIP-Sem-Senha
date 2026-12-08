@@ -1,361 +1,348 @@
 package br.com.zipsemsenha;
 
 import android.app.Activity;
-import android.content.Intent;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.net.Uri;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.InputType;
+import android.view.Gravity;
+import android.view.inputmethod.EditorInfo;
 import android.view.View;
-import android.widget.Button;
+import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
-import net.lingala.zip4j.ZipFile;
-import net.lingala.zip4j.model.ZipParameters;
-import net.lingala.zip4j.model.enums.CompressionMethod;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
-import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
+import java.io.BufferedReader;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.LinkedHashSet;
-import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
-    private static final int PICK_ZIP = 10, PICK_WORDLIST = 12, SAVE_ZIP = 11, PICK_KNOWN = 13;
-    private Uri inputUri, wordlistUri, knownPlainUri;
-    private EditText password, candidates;
-    private TextView status, selected, wordlistLabel, knownLabel;
-    private EditText entryName;
-    private Button process;
+    private static final String API_URL = "http://38.226.23.251:8080/v1/chat/completions";
+    private static final String MODEL = "venice";
+    private static final String PREFS = "venice_settings";
+    private static final String KEY_PREF = "api_key";
+
     private final Handler main = new Handler(Looper.getMainLooper());
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final JSONArray history = new JSONArray();
+    private LinearLayout root, messages;
+    private ScrollView chatScroll;
+    private EditText composer;
+    private TextView connection;
+    private TextView sendButton;
+    private boolean waiting = false;
+
+    private int bg = Color.rgb(9, 11, 17);
+    private int panel = Color.rgb(18, 22, 32);
+    private int accent = Color.rgb(111, 92, 255);
+    private int text = Color.rgb(242, 244, 250);
+    private int muted = Color.rgb(143, 151, 170);
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(28, 34, 28, 28);
-        root.setBackgroundColor(Color.rgb(18, 20, 25));
-        scroll.addView(root);
-
-        TextView title = new TextView(this);
-        title.setText("ZIP-Sem-Senha");
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(28);
-        title.setTypeface(null, Typeface.BOLD);
-        root.addView(title);
-
-        TextView subtitle = new TextView(this);
-        subtitle.setText("Recuperação de acesso e criação de uma cópia sem criptografia.");
-        subtitle.setTextColor(Color.LTGRAY);
-        subtitle.setTextSize(14);
-        subtitle.setPadding(0, 10, 0, 22);
-        root.addView(subtitle);
-
-        Button choose = new Button(this);
-        choose.setText("1. SELECIONAR ZIP");
-        root.addView(choose);
-        choose.setOnClickListener(v -> {
-            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            i.setType("*/*");
-            i.addCategory(Intent.CATEGORY_OPENABLE);
-            startActivityForResult(i, PICK_ZIP);
-        });
-
-        selected = text("Nenhum ZIP selecionado", 14, Color.WHITE);
-        selected.setPadding(0, 12, 0, 18);
-        root.addView(selected);
-
-        TextView passLabel = text("Senha conhecida (opcional)", 14, Color.LTGRAY);
-        root.addView(passLabel);
-        password = new EditText(this);
-        password.setSingleLine(true);
-        password.setHint("Se souber, digite aqui");
-        password.setTextColor(Color.WHITE);
-        password.setHintTextColor(Color.GRAY);
-        password.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        root.addView(password);
-
-        TextView candidatesLabel = text("Senhas candidatas (uma por linha)", 14, Color.LTGRAY);
-        candidatesLabel.setPadding(0, 16, 0, 4);
-        root.addView(candidatesLabel);
-        candidates = new EditText(this);
-        candidates.setMinLines(4);
-        candidates.setMaxLines(8);
-        candidates.setGravity(48);
-        candidates.setHint("Cole aqui possíveis senhas, uma em cada linha");
-        candidates.setTextColor(Color.WHITE);
-        candidates.setHintTextColor(Color.GRAY);
-        candidates.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        root.addView(candidates);
-
-        Button chooseList = new Button(this);
-        chooseList.setText("OU IMPORTAR LISTA .TXT");
-        root.addView(chooseList);
-        chooseList.setOnClickListener(v -> {
-            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            i.setType("text/plain");
-            i.addCategory(Intent.CATEGORY_OPENABLE);
-            startActivityForResult(i, PICK_WORDLIST);
-        });
-        wordlistLabel = text("Nenhuma lista externa selecionada", 12, Color.LTGRAY);
-        root.addView(wordlistLabel);
-
-        Button chooseKnown = new Button(this);
-        chooseKnown.setText("IMPORTAR ARQUIVO COM CONTEÚDO CONHECIDO");
-        root.addView(chooseKnown);
-        chooseKnown.setOnClickListener(v -> {
-            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            i.setType("*/*");
-            i.addCategory(Intent.CATEGORY_OPENABLE);
-            startActivityForResult(i, PICK_KNOWN);
-        });
-        knownLabel = text("Opcional: referência exata; mais simples se a entrada ZIP usar Store (sem compressão)", 12, Color.LTGRAY);
-        root.addView(knownLabel);
-        TextView entryLabel = text("Nome exato da entrada dentro do ZIP", 14, Color.LTGRAY);
-        entryLabel.setPadding(0, 12, 0, 4);
-        root.addView(entryLabel);
-        entryName = new EditText(this);
-        entryName.setSingleLine(true);
-        entryName.setHint("Ex.: documentos/arquivo.pdf (vazio = primeira entrada criptografada)");
-        entryName.setTextColor(Color.WHITE);
-        entryName.setHintTextColor(Color.GRAY);
-        root.addView(entryName);
-
-        process = new Button(this);
-        process.setText("2. RECUPERAR E CRIAR ZIP LIMPO");
-        process.setEnabled(false);
-        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, -2);
-        bp.topMargin = 22;
-        root.addView(process, bp);
-        process.setOnClickListener(v -> {
-            if (inputUri == null) return;
-            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-            i.setType("application/zip");
-            i.addCategory(Intent.CATEGORY_OPENABLE);
-            i.putExtra(Intent.EXTRA_TITLE, "arquivo-recuperado-sem-senha.zip");
-            startActivityForResult(i, SAVE_ZIP);
-        });
-
-        status = text("Pronto. Se o ZIP estiver protegido, forneça senhas candidatas ou uma lista .txt.", 14, Color.rgb(160, 220, 170));
-        status.setPadding(0, 20, 0, 0);
-        root.addView(status);
-        TextView note = text("BKCrack: funciona apenas com ZipCrypto e exige pelo menos 12 bytes exatos de conteúdo conhecido (8 consecutivos); é mais simples quando a entrada usa Store, sem compressão. Em Deflate, a referência precisa corresponder aos bytes comprimidos. AES não é suportado por esse ataque. A recuperação por senha continua disponível.", 12, Color.LTGRAY);
-        note.setPadding(0, 18, 0, 0);
-        root.addView(note);
-        setContentView(scroll);
+        getWindow().setStatusBarColor(bg);
+        getWindow().setNavigationBarColor(bg);
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        buildUi();
+        addWelcome();
+        if (getApiKey().isEmpty()) main.postDelayed(this::showKeyDialog, 350);
     }
 
-    private TextView text(String value, int size, int color) {
+    private void buildUi() {
+        root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(bg);
+        root.setPadding(dp(16), dp(12), dp(16), dp(10));
+
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(0, dp(6), 0, dp(14));
+
+        TextView logo = new TextView(this);
+        logo.setText("V");
+        logo.setTextSize(22);
+        logo.setTypeface(Typeface.DEFAULT_BOLD);
+        logo.setTextColor(Color.WHITE);
+        logo.setGravity(Gravity.CENTER);
+        logo.setBackground(round(accent, 16));
+        header.addView(logo, new LinearLayout.LayoutParams(dp(44), dp(44)));
+
+        LinearLayout titles = new LinearLayout(this);
+        titles.setOrientation(LinearLayout.VERTICAL);
+        titles.setPadding(dp(11), 0, 0, 0);
+        TextView name = label("VENICE", 18, text, true);
+        TextView sub = label("SUA INTELIGÊNCIA ARTIFICIAL", 9, muted, true);
+        titles.addView(name);
+        titles.addView(sub);
+        header.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
+
+        TextView settings = label("⚙", 23, text, true);
+        settings.setGravity(Gravity.CENTER);
+        settings.setBackground(round(panel, 14));
+        settings.setOnClickListener(v -> showKeyDialog());
+        header.addView(settings, new LinearLayout.LayoutParams(dp(46), dp(44)));
+        root.addView(header);
+
+        LinearLayout statusBar = new LinearLayout(this);
+        statusBar.setGravity(Gravity.CENTER_VERTICAL);
+        statusBar.setPadding(dp(12), dp(9), dp(12), dp(9));
+        statusBar.setBackground(round(panel, 12));
+        TextView dot = label("●", 10, Color.rgb(70, 215, 151), true);
+        statusBar.addView(dot);
+        connection = label("  VENICE 24B  •  API CONECTADA", 10, muted, true);
+        statusBar.addView(connection);
+        root.addView(statusBar);
+
+        chatScroll = new ScrollView(this);
+        chatScroll.setFillViewport(true);
+        chatScroll.setClipToPadding(false);
+        LinearLayout.LayoutParams chatParams = new LinearLayout.LayoutParams(-1, 0, 1);
+        chatParams.topMargin = dp(14);
+        chatParams.bottomMargin = dp(12);
+        root.addView(chatScroll, chatParams);
+
+        messages = new LinearLayout(this);
+        messages.setOrientation(LinearLayout.VERTICAL);
+        messages.setPadding(0, dp(6), 0, dp(12));
+        chatScroll.addView(messages);
+
+        LinearLayout bottom = new LinearLayout(this);
+        bottom.setGravity(Gravity.BOTTOM);
+        bottom.setPadding(dp(10), dp(7), dp(7), dp(7));
+        bottom.setBackground(round(panel, 20));
+        composer = new EditText(this);
+        composer.setTextColor(text);
+        composer.setHintTextColor(muted);
+        composer.setHint("Pergunte qualquer coisa à Venice...");
+        composer.setTextSize(15);
+        composer.setPadding(dp(8), dp(8), dp(8), dp(8));
+        composer.setBackgroundColor(Color.TRANSPARENT);
+        composer.setMinHeight(dp(46));
+        composer.setMaxLines(5);
+        composer.setSingleLine(false);
+        composer.setImeOptions(EditorInfo.IME_ACTION_SEND);
+        composer.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEND) { sendMessage(); return true; }
+            return false;
+        });
+        bottom.addView(composer, new LinearLayout.LayoutParams(0, -2, 1));
+
+        sendButton = label("➤", 22, Color.WHITE, true);
+        sendButton.setGravity(Gravity.CENTER);
+        sendButton.setBackground(round(accent, 16));
+        sendButton.setOnClickListener(v -> sendMessage());
+        bottom.addView(sendButton, new LinearLayout.LayoutParams(dp(48), dp(46)));
+        root.addView(bottom);
+
+        TextView footer = label("RESPOSTAS EM TEMPO REAL  •  MODELO PRÓPRIO NA SUA VPS", 9, muted, false);
+        footer.setGravity(Gravity.CENTER);
+        footer.setPadding(0, dp(10), 0, 0);
+        root.addView(footer);
+        setContentView(root);
+    }
+
+    private void addWelcome() {
+        addMessage(false, "Olá! Eu sou a Venice, sua inteligência artificial particular. Estou conectada ao modelo hospedado na sua VPS. Pode mandar sua primeira pergunta.");
+    }
+
+    private void sendMessage() {
+        if (waiting) return;
+        String prompt = composer.getText().toString().trim();
+        if (prompt.isEmpty()) return;
+        if (getApiKey().isEmpty()) { showKeyDialog(); return; }
+        composer.setText("");
+        addMessage(true, prompt);
+        try { history.put(new JSONObject().put("role", "user").put("content", prompt)); }
+        catch (Exception ignored) {}
+        TextView answer = addMessage(false, "");
+        waiting = true;
+        sendButton.setText("…");
+        connection.setText("  GERANDO RESPOSTA...");
+        executor.execute(() -> streamAnswer(answer));
+    }
+
+    private void streamAnswer(TextView answer) {
+        HttpURLConnection conn = null;
+        StringBuilder full = new StringBuilder();
+        try {
+            URL url = new URL(API_URL);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(20000);
+            conn.setReadTimeout(180000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Authorization", "Bearer " + getApiKey());
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            conn.setRequestProperty("Accept", "text/event-stream");
+
+            JSONObject body = new JSONObject();
+            body.put("model", MODEL);
+            body.put("messages", history);
+            body.put("temperature", 0.62);
+            body.put("max_tokens", 512);
+            body.put("stream", true);
+            byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
+            conn.setFixedLengthStreamingMode(payload.length);
+            try (OutputStream out = conn.getOutputStream()) { out.write(payload); }
+
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                InputStream err = conn.getErrorStream();
+                String detail = err == null ? ("HTTP " + code) : readAll(err);
+                throw new Exception("Erro da API (" + code + "): " + detail);
+            }
+
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (!line.startsWith("data:")) continue;
+                    String data = line.substring(5).trim();
+                    if ("[DONE]".equals(data)) break;
+                    if (data.isEmpty()) continue;
+                    try {
+                        JSONObject chunk = new JSONObject(data);
+                        JSONArray choices = chunk.optJSONArray("choices");
+                        if (choices == null || choices.length() == 0) continue;
+                        JSONObject delta = choices.getJSONObject(0).optJSONObject("delta");
+                        if (delta == null) continue;
+                        String piece = delta.optString("content", "");
+                        if (!piece.isEmpty()) {
+                            full.append(piece);
+                            String current = full.toString();
+                            main.post(() -> { answer.setText(current); scrollToBottom(); });
+                        }
+                    } catch (Exception ignored) {}
+                }
+            }
+            if (full.length() == 0) throw new Exception("A API respondeu, mas não enviou texto.");
+            history.put(new JSONObject().put("role", "assistant").put("content", full.toString()));
+            main.post(() -> connection.setText("  VENICE 24B  •  RESPOSTA CONCLUÍDA"));
+        } catch (Exception e) {
+            String error = e.getMessage() == null ? "Falha de conexão." : e.getMessage();
+            main.post(() -> {
+                answer.setText("Não consegui responder: " + error + "\n\nConfira a conexão e a chave API nas configurações.");
+                connection.setText("  FALHA NA CONEXÃO COM A API");
+            });
+        } finally {
+            if (conn != null) conn.disconnect();
+            main.post(() -> { waiting = false; sendButton.setText("➤"); });
+        }
+    }
+
+    private TextView addMessage(boolean user, String value) {
+        LinearLayout line = new LinearLayout(this);
+        line.setOrientation(LinearLayout.VERTICAL);
+        line.setGravity(user ? Gravity.RIGHT : Gravity.LEFT);
+        line.setPadding(0, dp(5), 0, dp(9));
+
+        TextView tag = label(user ? "VOCÊ" : "VENICE", 9, user ? accent : Color.rgb(91, 205, 163), true);
+        tag.setPadding(dp(5), 0, dp(5), dp(5));
+        line.addView(tag);
+
+        TextView bubble = label(value, 15, text, false);
+        bubble.setTextIsSelectable(true);
+        bubble.setPadding(dp(14), dp(12), dp(14), dp(12));
+        bubble.setBackground(round(user ? Color.rgb(45, 42, 83) : panel, 16));
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(user ? dp(300) : dp(330), -2);
+        bp.gravity = user ? Gravity.RIGHT : Gravity.LEFT;
+        line.addView(bubble, bp);
+        if (!user) {
+            bubble.setOnLongClickListener(v -> {
+                ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                clipboard.setPrimaryClip(ClipData.newPlainText("Venice", bubble.getText()));
+                Toast.makeText(this, "Resposta copiada", Toast.LENGTH_SHORT).show();
+                return true;
+            });
+        }
+        messages.addView(line);
+        scrollToBottom();
+        return bubble;
+    }
+
+    private void showKeyDialog() {
+        EditText keyInput = new EditText(this);
+        keyInput.setSingleLine(true);
+        keyInput.setTextColor(Color.WHITE);
+        keyInput.setHintTextColor(muted);
+        keyInput.setHint("Cole sua chave API existente");
+        keyInput.setInputType( android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        keyInput.setText(getApiKey());
+        LinearLayout box = new LinearLayout(this);
+        box.setPadding(dp(20), dp(8), dp(20), dp(4));
+        box.addView(keyInput, new LinearLayout.LayoutParams(-1, -2));
+        new AlertDialog.Builder(this)
+                .setTitle("Conectar sua Venice")
+                .setMessage("A URL e o modelo já estão configurados. Cole sua chave API original uma única vez. Ela fica salva somente neste aparelho.")
+                .setView(box)
+                .setNegativeButton("Cancelar", (d, w) -> {})
+                .setPositiveButton("Salvar e conectar", (d, w) -> {
+                    String key = keyInput.getText().toString().trim();
+                    if (key.length() < 20) {
+                        Toast.makeText(this, "Confira a chave API.", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_PREF, key).apply();
+                    connection.setText("  CHAVE SALVA  •  PRONTA PARA CONVERSAR");
+                    Toast.makeText(this, "API configurada!", Toast.LENGTH_SHORT).show();
+                }).show();
+    }
+
+    private String getApiKey() {
+        return getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_PREF, "");
+    }
+
+    private void scrollToBottom() {
+        if (chatScroll != null) chatScroll.post(() -> chatScroll.fullScroll(View.FOCUS_DOWN));
+    }
+
+    private TextView label(String value, int size, int color, boolean bold) {
         TextView t = new TextView(this);
         t.setText(value);
         t.setTextSize(size);
         t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         return t;
     }
 
-    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
-        if (requestCode == PICK_ZIP) {
-            inputUri = data.getData();
-            selected.setText("ZIP selecionado: " + inputUri.getLastPathSegment());
-            process.setEnabled(true);
-        } else if (requestCode == PICK_WORDLIST) {
-            wordlistUri = data.getData();
-            wordlistLabel.setText("Lista importada: " + wordlistUri.getLastPathSegment());
-        } else if (requestCode == PICK_KNOWN) {
-            knownPlainUri = data.getData();
-            knownLabel.setText("Arquivo de referência selecionado: " + knownPlainUri.getLastPathSegment());
-        } else if (requestCode == SAVE_ZIP) {
-            Uri outputUri = data.getData();
-            if (outputUri != null) convert(outputUri);
+    private GradientDrawable round(int color, int radius) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(radius));
+        return d;
+    }
+
+    private int dp(int value) { return (int) (value * getResources().getDisplayMetrics().density + 0.5f); }
+
+    private String readAll(InputStream in) throws Exception {
+        StringBuilder out = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) out.append(line);
         }
+        return out.toString();
     }
 
-    private void convert(Uri outputUri) {
-        process.setEnabled(false);
-        status.setText("Preparando recuperação...");
-        final Uri sourceUri = inputUri;
-        final Uri listUri = wordlistUri;
-        final Uri plainUri = knownPlainUri;
-        final String zipEntryName = entryName.getText().toString().trim();
-        final String known = password.getText().toString();
-        final String pasted = candidates.getText().toString();
-        new Thread(() -> {
-            File work = new File(getCacheDir(), "zip-recovery-work");
-            deleteRecursively(work);
-            work.mkdirs();
-            File source = new File(work, "source.zip");
-            File unpacked = new File(work, "contents");
-            File result = new File(work, "result.zip");
-            try {
-                copyUri(sourceUri, source);
-
-                // BKCrack known-plaintext recovery for traditional PKWARE/ZipCrypto entries.
-                String targetEntry = zipEntryName;
-                if (plainUri != null && targetEntry.isEmpty()) {
-                    try {
-                        for (net.lingala.zip4j.model.FileHeader header : new ZipFile(source).getFileHeaders()) {
-                            if (header.isEncrypted()) { targetEntry = header.getFileName(); break; }
-                        }
-                    } catch (Exception ignored) { }
-                }
-                if (plainUri != null && !targetEntry.isEmpty()) {
-                    show("Executando ataque de texto conhecido para ZipCrypto: " + targetEntry);
-                    File plainFile = new File(work, "known-plaintext.bin");
-                    File decryptedZip = new File(work, "decrypted-without-password.zip");
-                    copyUri(plainUri, plainFile);
-                    File engine = new File(getCacheDir(), "bkcrack-engine");
-                    try (InputStream asset = getAssets().open("bkcrack");
-                         OutputStream out = new FileOutputStream(engine)) {
-                        byte[] b = new byte[16384]; int n;
-                        while ((n = asset.read(b)) != -1) out.write(b, 0, n);
-                    }
-                    if (!engine.setExecutable(true, true)) {
-                        try { Runtime.getRuntime().exec(new String[]{"chmod", "700", engine.getAbsolutePath()}).waitFor(); }
-                        catch (Exception ignored) { }
-                    }
-                    Process attack = new ProcessBuilder(
-                            engine.getAbsolutePath(), "-C", source.getAbsolutePath(),
-                            "-c", targetEntry, "-p", plainFile.getAbsolutePath(),
-                            "-D", decryptedZip.getAbsolutePath()
-                    ).redirectErrorStream(true).start();
-                    StringBuilder attackLog = new StringBuilder();
-                    try (InputStream log = attack.getInputStream()) {
-                        byte[] b = new byte[4096]; int n;
-                        while ((n = log.read(b)) != -1) {
-                            if (attackLog.length() < 12000) attackLog.append(new String(b, 0, n, StandardCharsets.UTF_8));
-                        }
-                    }
-                    int exit = attack.waitFor();
-                    if (exit == 0 && decryptedZip.isFile() && decryptedZip.length() > 0) {
-                        ZipFile check = new ZipFile(decryptedZip);
-                        if (!check.isValidZipFile()) throw new Exception("BKCrack gerou um ZIP inválido.");
-                        check.extractAll(unpacked.getAbsolutePath());
-                        try (InputStream in = new FileInputStream(decryptedZip);
-                             OutputStream out = getContentResolver().openOutputStream(outputUri, "w")) {
-                            if (out == null) throw new Exception("Não foi possível salvar o ZIP recuperado.");
-                            byte[] b = new byte[16384]; int n;
-                            while ((n = in.read(b)) != -1) out.write(b, 0, n);
-                            out.flush();
-                        }
-                        show("RECUPERAÇÃO BKCRACK CONCLUÍDA: ZIP sem senha salvo. Método: ZipCrypto com texto conhecido.");
-                        return;
-                    }
-                    show("BKCrack não encontrou as chaves para essa referência. Tentando as senhas fornecidas...");
-                }
-
-                LinkedHashSet<String> attempts = new LinkedHashSet<>();
-                if (!known.isEmpty()) attempts.add(known);
-                for (String line : pasted.split("\\r?\\n")) {
-                    String candidate = line.trim();
-                    if (!candidate.isEmpty()) attempts.add(candidate);
-                }
-                if (listUri != null) {
-                    try (InputStream in = getContentResolver().openInputStream(listUri)) {
-                        if (in == null) throw new Exception("Não foi possível ler a lista .txt.");
-                        byte[] bytes = readAll(in);
-                        String content = new String(bytes, StandardCharsets.UTF_8);
-                        for (String line : content.split("\\r?\\n")) {
-                            String candidate = line.trim();
-                            if (!candidate.isEmpty()) attempts.add(candidate);
-                        }
-                    }
-                }
-                if (attempts.isEmpty()) attempts.add("");
-                int index = 0;
-                String lastError = "Senha não encontrada na lista fornecida.";
-                boolean extracted = false;
-                for (String candidate : attempts) {
-                    index++;
-                    deleteRecursively(unpacked);
-                    unpacked.mkdirs();
-                    final int current = index, total = attempts.size();
-                    show("Testando candidato " + current + " de " + total + "...");
-                    try {
-                        ZipFile zip = candidate.isEmpty()
-                                ? new ZipFile(source)
-                                : new ZipFile(source, candidate.toCharArray());
-                        zip.extractAll(unpacked.getAbsolutePath());
-                        extracted = true;
-                        break;
-                    } catch (Exception e) {
-                        lastError = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-                    }
-                }
-                if (!extracted) {
-                    throw new Exception("Não foi possível recuperar com as senhas fornecidas (" +
-                            attempts.size() + " tentativas). Último erro: " + lastError);
-                }
-
-                ZipFile clean = new ZipFile(result);
-                ZipParameters params = new ZipParameters();
-                params.setCompressionMethod(CompressionMethod.DEFLATE);
-                File[] entries = unpacked.listFiles();
-                if (entries == null || entries.length == 0) throw new Exception("O ZIP não contém arquivos extraídos.");
-                for (File entry : entries) {
-                    if (entry.isDirectory()) clean.addFolder(entry, params);
-                    else clean.addFile(entry, params);
-                }
-                if (!result.isFile() || result.length() == 0) throw new Exception("O ZIP de saída ficou vazio.");
-                try (InputStream in = new FileInputStream(result);
-                     OutputStream out = getContentResolver().openOutputStream(outputUri, "w")) {
-                    if (out == null) throw new Exception("Não foi possível salvar o arquivo de saída.");
-                    byte[] buffer = new byte[16384]; int n;
-                    while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
-                    out.flush();
-                }
-                show("RECUPERAÇÃO CONCLUÍDA. ZIP sem criptografia salvo. Tentativas: " + index + ".");
-            } catch (Exception e) {
-                String message = e.getMessage();
-                if (message == null || message.trim().isEmpty()) message = e.getClass().getSimpleName();
-                show("Não recuperado: " + message);
-            } finally {
-                deleteRecursively(work);
-            }
-        }).start();
-    }
-
-    private void copyUri(Uri uri, File target) throws Exception {
-        try (InputStream in = getContentResolver().openInputStream(uri);
-             OutputStream out = new FileOutputStream(target)) {
-            if (in == null) throw new Exception("Não foi possível abrir o ZIP selecionado.");
-            byte[] buffer = new byte[16384]; int n;
-            while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
-        }
-    }
-
-    private byte[] readAll(InputStream in) throws Exception {
-        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-        byte[] buffer = new byte[8192]; int n;
-        while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
-        return out.toByteArray();
-    }
-
-    private void show(String message) {
-        main.post(() -> {
-            status.setText(message);
-            process.setEnabled(inputUri != null);
-        });
-    }
-
-    private void deleteRecursively(File f) {
-        if (f == null || !f.exists()) return;
-        if (f.isDirectory()) {
-            File[] children = f.listFiles();
-            if (children != null) for (File child : children) deleteRecursively(child);
-        }
-        f.delete();
+    @Override protected void onDestroy() {
+        super.onDestroy();
+        executor.shutdownNow();
     }
 }
