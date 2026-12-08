@@ -38,6 +38,8 @@ import java.util.concurrent.Executors;
 public class MainActivity extends Activity {
     private static final String API_URL = "http://38.226.23.251:8080/v1/chat/completions";
     private static final String MODEL = "venice";
+    // Chave solicitada pelo proprietário para o APK de teste. Este repositório é público.
+    private static final String DEFAULT_API_KEY = "0c6a87400c5b1b861ebd90b46bc7ef3fa8d2276e7c72892b39634e72f6a287bd";
     private static final String PREFS = "venice_settings";
     private static final String KEY_PREF = "api_key";
 
@@ -307,7 +309,7 @@ public class MainActivity extends Activity {
     }
 
     private String getApiKey() {
-        return getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_PREF, "");
+        return getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_PREF, DEFAULT_API_KEY);
     }
 
     private void scrollToBottom() {
